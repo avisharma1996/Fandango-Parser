@@ -493,7 +493,7 @@ def send_desktop_notification(subject: str, body: str) -> None:
     subprocess.run(["osascript", "-e", script], check=True)
 
 
-def send_ntfy_push(subject: str, body: str, cfg: dict) -> None:
+def send_ntfy_push(subject: str, body: str, cfg: dict, priority: str = "high", tags: str = "movie_camera") -> None:
     """Push a phone notification via ntfy.sh (https://ntfy.sh/<topic>)."""
     topic = cfg.get("ntfy_topic")
     if not topic:
@@ -505,8 +505,8 @@ def send_ntfy_push(subject: str, body: str, cfg: dict) -> None:
         method="POST",
         headers={
             "Title": subject,
-            "Priority": "high",
-            "Tags": "movie_camera",
+            "Priority": priority,
+            "Tags": tags,
         },
     )
     with urllib.request.urlopen(req, timeout=10) as resp:
@@ -523,6 +523,54 @@ def send_notification(subject: str, body: str, cfg: dict) -> None:
         send_ntfy_push(subject, body, cfg)
     except Exception as exc:
         print(f"ntfy push failed: {exc}", file=sys.stderr)
+
+
+def _record_and_heartbeat(state: dict, cfg: dict, problems: list, snapshot: list, new_count: int, dry_run: bool):
+    """Tally this check and, every HEARTBEAT_MINUTES, push a status summary.
+
+    The summary (low-priority ntfy push) is how you know the tracker is still
+    alive: if it stops arriving, checks have stopped running. The first check
+    with no heartbeat on record sends one right away.
+    """
+    minutes = cfg.get("heartbeat_minutes", 0)
+    if minutes <= 0:
+        return
+    now = datetime.now(timezone.utc)
+    hb = state.get("heartbeat")
+    first = hb is None
+    if first:
+        hb = {"since": now.isoformat(), "checks": 0, "failed": 0, "alerts": 0}
+    hb["checks"] += 1
+    hb["failed"] += 1 if problems else 0
+    hb["alerts"] += new_count
+    hb["last_problem"] = problems[-1] if problems else hb.get("last_problem")
+    state["heartbeat"] = hb
+
+    since = datetime.fromisoformat(hb["since"])
+    if not first and (now - since).total_seconds() < minutes * 60:
+        return
+
+    with_seats = [f"{label}: {n}" for label, n in snapshot if n]
+    lines = [
+        f"{hb['checks']} check(s) since {since.astimezone().strftime('%-I:%M %p')}, "
+        f"{hb['failed']} with problems, {hb['alerts']} seat alert(s) sent.",
+        f"Last check {datetime.now().strftime('%-I:%M %p')}: {len(snapshot)} showtime(s) with any free seat, "
+        f"{len(with_seats)} with seats outside the excluded rows.",
+    ]
+    lines += with_seats
+    if hb["failed"] and hb.get("last_problem"):
+        lines.append(f"Last problem: {hb['last_problem']}")
+    ok = not hb["failed"]
+    subject = ("Seat tracker OK" if ok else "Seat tracker: problems") + (" (started)" if first else "")
+    body = "\n".join(lines)
+    print(f"Heartbeat -- {subject}\n{body}")
+    if not dry_run:
+        try:
+            send_ntfy_push(subject, body, cfg, priority="low" if ok else "default",
+                           tags="white_check_mark" if ok else "warning")
+        except Exception as exc:
+            print(f"Heartbeat push failed: {exc}", file=sys.stderr)
+    state["heartbeat"] = {"since": now.isoformat(), "checks": 0, "failed": 0, "alerts": 0}
 
 
 def check_once(
@@ -551,10 +599,8 @@ def check_once(
             del state["notified"][key]
         if not any(t["key"].startswith("msf:") for t in targets):
             print(f"[{stamp}] movieseatfinder: no showtimes with matching seats right now.")
-    if not targets:
-        state["last_checked"] = datetime.now(timezone.utc).isoformat()
-        save_state(state_path, state)
-        return []
+    problems = [n for n in notes if "search failed" in n]
+    snapshot = []
     all_new = []
 
     for t in targets:
@@ -577,6 +623,7 @@ def check_once(
             and parse_row(sid) not in excluded
             and not (info["accessible"] and cfg.get("exclude_accessible", True))
         }
+        snapshot.append((t["label"], len(available)))
 
         if verbose:
             print(f"{t['label']}  {t['url']}")
@@ -617,6 +664,7 @@ def check_once(
             )
         state["notified"][t["key"]] = sorted(notified, key=seat_sort_key)
 
+    _record_and_heartbeat(state, cfg, problems, snapshot, len(all_new), dry_run)
     state["last_checked"] = datetime.now(timezone.utc).isoformat()
     save_state(state_path, state)
     return all_new
@@ -633,6 +681,8 @@ def load_config() -> dict:
         "ntfy_topic": env("NTFY_TOPIC"),
         "ntfy_server": env("NTFY_SERVER", "https://ntfy.sh"),
         "page_delay": float(env("PAGE_DELAY_SECONDS", "60")),
+        # Push a status summary every N minutes (0 = off).
+        "heartbeat_minutes": float(env("HEARTBEAT_MINUTES", "0")),
     }
 
 

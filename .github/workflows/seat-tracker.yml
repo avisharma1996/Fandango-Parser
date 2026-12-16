@@ -51,6 +51,9 @@ jobs:
           EXCLUDED_ROWS: ${{ vars.EXCLUDED_ROWS || 'A,B,C' }}
           EXCLUDE_ACCESSIBLE: "true"
           DESKTOP_NOTIFY: "false"
+          # Hourly "still alive" status push; if it stops, checks have stopped.
+          HEARTBEAT_MINUTES: ${{ vars.HEARTBEAT_MINUTES || '60' }}
+          TZ: America/New_York
         run: python seat_monitor.py --once
 
       - name: Save alert state

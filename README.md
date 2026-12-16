@@ -83,6 +83,15 @@ Setup, in the repo's **Settings > Secrets and variables > Actions**:
 - Secret `SEAT_URL` -- the movieseatfinder search URL(s), space-separated.
 - Secret `NTFY_TOPIC` -- your ntfy topic.
 - Optional variable `EXCLUDED_ROWS` (default `A,B,C`; set to `-` to exclude none).
+- Optional variable `HEARTBEAT_MINUTES` (default `60`; `0` = off).
+
+**Is it working?** Every hour (`HEARTBEAT_MINUTES`) a low-priority "Seat
+tracker OK" push arrives on the same ntfy topic: how many checks ran since
+the last one, how many had problems, alerts sent, and what's currently open.
+It says "Seat tracker: problems" (normal priority) if a search failed. If the
+hourly push stops arriving, runs have stopped -- check the Actions tab.
+GitHub also emails you when a run fails. Locally, set `HEARTBEAT_MINUTES` in
+`.env` to get the same summary.
 
 Then **Actions > Seat tracker > Run workflow** to test. Keep the repo
 public (unlimited free Actions minutes; a private repo's 2,000 free minutes a

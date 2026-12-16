@@ -3,16 +3,19 @@ name: Seat tracker
 # Checks the movieseatfinder.com searches in the SEAT_URL secret and pushes a
 # phone alert (ntfy) when a seat opens outside EXCLUDED_ROWS.
 #
-# GitHub's fastest schedule is every 5 minutes; each run then waits a random
-# 0-5 minutes first, so checks land a random 5-10 minutes apart (GitHub may
-# start scheduled runs later than this when it's busy).
+# Started every 5 minutes by an outside timer (cron-job.org) through the
+# GitHub API, with random_delay=true: each run then waits a random 0-5
+# minutes first, so checks land a random 5-10 minutes apart. (GitHub's own
+# `schedule:` trigger never started here and runs late when it does, so it
+# isn't used.) The "Run workflow" button runs a check right away.
 
 on:
-  schedule:
-    # Every 5 minutes, offset from :00 -- GitHub's scheduler is most
-    # overloaded (and most likely to drop runs) at the top of the hour.
-    - cron: "2-59/5 * * * *"
-  workflow_dispatch: # "Run workflow" button, for testing
+  workflow_dispatch:
+    inputs:
+      random_delay:
+        description: "Wait a random 0-5 minutes before checking"
+        type: boolean
+        default: false
 
 # One check at a time, so runs never race on the saved alert state.
 concurrency:
@@ -28,7 +31,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Random delay (0-5 min)
-        if: github.event_name == 'schedule'
+        if: inputs.random_delay
         run: sleep $((RANDOM % 301))
 
       - uses: actions/checkout@v4

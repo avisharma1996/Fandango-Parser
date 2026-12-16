@@ -72,9 +72,11 @@ separated by spaces.
 ## Running on GitHub Actions (computer off)
 
 [.github/workflows/seat-tracker.yml](.github/workflows/seat-tracker.yml)
-checks the searches on a schedule: every 5 minutes, plus a random 0-5 minute
-wait, so checks land 5-10 minutes apart (GitHub sometimes starts scheduled
-runs late when busy). Only movieseatfinder URLs work there (AMC/Fandango pages
+checks the searches. It's started every 5 minutes by a free outside timer
+([cron-job.org](https://cron-job.org)) through the GitHub API, and each run
+waits a random 0-5 minutes first, so checks land 5-10 minutes apart. (GitHub's
+own `schedule:` trigger is unreliable -- here it never started at all -- so
+it isn't used.) Only movieseatfinder URLs work there (AMC/Fandango pages
 need a visible browser). Alerts go to your phone via ntfy; already-alerted
 seats are remembered between runs in the Actions cache.
 
@@ -93,11 +95,30 @@ hourly push stops arriving, runs have stopped -- check the Actions tab.
 GitHub also emails you when a run fails. Locally, set `HEARTBEAT_MINUTES` in
 `.env` to get the same summary.
 
-Then **Actions > Seat tracker > Run workflow** to test. Keep the repo
-public (unlimited free Actions minutes; a private repo's 2,000 free minutes a
+Then **Actions > Seat tracker > Run workflow** to test.
+
+The timer: create a fine-grained GitHub token (Settings > Developer settings >
+Fine-grained tokens) with access to only this repository and the
+**Actions: Read and write** permission. Then a cron-job.org job, every 5
+minutes, that sends:
+
+```
+POST https://api.github.com/repos/<owner>/<repo>/actions/workflows/seat-tracker.yml/dispatches
+Authorization: Bearer <token>
+Accept: application/vnd.github+json
+X-GitHub-Api-Version: 2022-11-28
+Content-Type: application/json
+
+{"ref": "main", "inputs": {"random_delay": "true"}}
+```
+
+GitHub answers `204 No Content` when it worked. To pause tracking, disable
+the cron-job.org job.
+
+Keep the repo public (unlimited free Actions minutes; a private repo's 2,000 free minutes a
 month run out in about 10 days at this rate) -- the searches and topic stay in
 secrets, but run logs are public and list theatres and showtimes checked.
-To stop, disable the workflow in the Actions tab.
+To stop, disable the cron-job.org job (or the workflow in the Actions tab).
 
 ## Setup
 

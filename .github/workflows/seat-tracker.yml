@@ -1,0 +1,61 @@
+name: Seat tracker
+
+# Checks the movieseatfinder.com searches in the SEAT_URL secret and pushes a
+# phone alert (ntfy) when a seat opens outside EXCLUDED_ROWS.
+#
+# GitHub's fastest schedule is every 5 minutes; each run then waits a random
+# 0-5 minutes first, so checks land a random 5-10 minutes apart (GitHub may
+# start scheduled runs later than this when it's busy).
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: # "Run workflow" button, for testing
+
+# One check at a time, so runs never race on the saved alert state.
+concurrency:
+  group: seat-tracker
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Random delay (0-5 min)
+        if: github.event_name == 'schedule'
+        run: sleep $((RANDOM % 301))
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Remembers which seats were already alerted on, so you're not
+      # re-notified every run for the same seat.
+      - name: Restore alert state
+        uses: actions/cache/restore@v4
+        with:
+          path: state.json
+          key: seat-state-${{ github.run_id }}
+          restore-keys: seat-state-
+
+      - name: Check seats
+        env:
+          SEAT_URL: ${{ secrets.SEAT_URL }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          EXCLUDED_ROWS: ${{ vars.EXCLUDED_ROWS || 'A,B,C' }}
+          EXCLUDE_ACCESSIBLE: "true"
+          DESKTOP_NOTIFY: "false"
+        run: python seat_monitor.py --once
+
+      - name: Save alert state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state.json
+          key: seat-state-${{ github.run_id }}-${{ github.run_attempt }}
